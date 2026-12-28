@@ -1,0 +1,6 @@
+{
+  "name": "الترب",
+  "description": "لعبة ورق الترب التنافسية لـ 5 لاعبين بنظام المزاد وتوزيع الميدان و8 جولات حماسية",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

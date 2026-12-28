@@ -1,5 +1,5 @@
 # Managed by APK Builder
-name: Build Python APK
+name: Build Android Kotlin/Java APK
 
 on:
   workflow_dispatch:
@@ -8,15 +8,10 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
@@ -24,144 +19,21 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y git zip unzip autoconf automake libtool libtool-bin gettext autopoint pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo-dev cmake libffi-dev libssl-dev
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
 
-      - name: Cache Buildozer
-        uses: actions/cache@v4
-        with:
-          path: |
-            .buildozer
-            ~/.gradle/caches
-            ~/.cache/pip
-          key: ${{ runner.os }}-buildozer-${{ hashFiles('buildozer.spec', 'requirements.txt') }}
-          restore-keys: |
-            ${{ runner.os }}-buildozer-
-
-      - name: Install Buildozer
+      - name: Build Debug APK
         run: |
-          python -m pip install --upgrade pip setuptools wheel
-          python -m pip install buildozer==1.5.0 cython==0.29.34
-
-      - name: Preflight Python dependencies
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ -s requirements.txt ]; then
-            echo "===== CHECKING PYTHON REQUIREMENTS BEFORE ANDROID BUILD ====="
-            if [ -d .wheelhouse ]; then
-              python -m pip install --disable-pip-version-check --dry-run --ignore-installed \
-                --report "$RUNNER_TEMP/dependency-preflight.json" \
-                --find-links "$GITHUB_WORKSPACE/.wheelhouse" -r requirements.txt || {
-                  echo "::error title=Python dependency check failed::A package is missing, its version constraint cannot be satisfied, or its dependency metadata could not be resolved. Review requirements.txt and the log above."
-                  exit 1
-                }
-            else
-              python -m pip install --disable-pip-version-check --dry-run --ignore-installed \
-                --report "$RUNNER_TEMP/dependency-preflight.json" -r requirements.txt || {
-                  echo "::error title=Python dependency check failed::A package is missing, its version constraint cannot be satisfied, or its dependency metadata could not be resolved. Review requirements.txt and the log above."
-                  exit 1
-                }
-            fi
-            echo "✅ Python package names, versions and dependency constraints are resolvable on the build runner."
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleDebug --no-daemon
           else
-            echo "⚠️ requirements.txt was not found in the project ZIP. The project must not rely on undeclared external Python packages."
+            gradle assembleDebug --no-daemon
           fi
-
-      - name: Setup Android SDK and Buildozer compatibility
-        shell: bash
-        run: |
-          set -euxo pipefail
-          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-
-          if [ ! -x "$SDKMANAGER" ]; then
-            echo "Android sdkmanager not found: $SDKMANAGER"
-            find /usr/local/lib/android /opt -path '*/cmdline-tools/*/bin/sdkmanager' -type f 2>/dev/null | head -20 || true
-            exit 1
-          fi
-
-          yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
-
-          # Buildozer 1.5.0 probes the legacy tools/bin path.
-          mkdir -p "$SDK_ROOT/tools/bin"
-          cat > "$SDK_ROOT/tools/bin/sdkmanager" <<EOF
-          #!/usr/bin/env bash
-          exec "$SDKMANAGER" "\$@"
-          EOF
-          chmod +x "$SDK_ROOT/tools/bin/sdkmanager"
-
-          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/avdmanager" ]; then
-            cat > "$SDK_ROOT/tools/bin/avdmanager" <<EOF
-          #!/usr/bin/env bash
-          exec "$SDK_ROOT/cmdline-tools/latest/bin/avdmanager" "\$@"
-          EOF
-            chmod +x "$SDK_ROOT/tools/bin/avdmanager"
-          fi
-
-          BUILDOZER_SDK="$HOME/.buildozer/android/platform/android-sdk"
-          mkdir -p "$(dirname "$BUILDOZER_SDK")"
-          rm -rf "$BUILDOZER_SDK"
-          ln -s "$SDK_ROOT" "$BUILDOZER_SDK"
-          {
-            echo "ANDROID_HOME=$BUILDOZER_SDK"
-            echo "ANDROIDSDK=$BUILDOZER_SDK"
-            echo "ANDROID_SDK_ROOT=$BUILDOZER_SDK"
-          } >> "$GITHUB_ENV"
-          # Do not execute sdkmanager with --help or --version here.
-          # This command-line-tools sdkmanager interprets either option as
-          # an empty package request on some runner images and exits non-zero.
-          # Buildozer will invoke the wrapper with real package arguments.
-          test -x "$BUILDOZER_SDK/tools/bin/sdkmanager"
-          test -x "$BUILDOZER_SDK/cmdline-tools/latest/bin/sdkmanager"
-          echo "Android SDK manager compatibility wrapper is ready."
-
-      - name: Validate custom Android recipes
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ -d p4a-recipes ]; then
-            echo "===== VALIDATING USER-SUPPLIED PYTHON-FOR-ANDROID RECIPES ====="
-            found=0
-            for recipe_dir in p4a-recipes/*; do
-              [ -d "$recipe_dir" ] || continue
-              test -f "$recipe_dir/__init__.py" || {
-                echo "::error title=Invalid Android recipe::$recipe_dir is missing __init__.py"
-                exit 1
-              }
-              python -m py_compile "$recipe_dir/__init__.py"
-              echo "Validated recipe: $(basename "$recipe_dir")"
-              found=1
-            done
-            test "$found" -eq 1 || {
-              echo "::error title=No Android recipes found::The p4a-recipes directory contains no valid recipe folders."
-              exit 1
-            }
-          else
-            echo "No custom recipes supplied; Buildozer will use built-in python-for-android recipes."
-          fi
-
-      - name: Build APK
-        shell: bash
-        run: |
-          set -euo pipefail
-          
-          rm -rf bin
-          buildozer -v android debug
-          test -n "$(find bin -maxdepth 1 -type f -name '*.apk' -print -quit)"
-
-      - name: Verify APK
-        run: |
-          echo "===== APK FILES ====="
-          find bin -maxdepth 1 -type f -name "*.apk" -print
-          test -n "$(find bin -maxdepth 1 -type f -name '*.apk' -print -quit)"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: android-apk
-          path: bin/*.apk
+          name: android-gradle-apk
+          path: "**/build/outputs/apk/**/*.apk"
           if-no-files-found: error
