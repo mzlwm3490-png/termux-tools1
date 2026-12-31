@@ -22,8 +22,34 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Debug APK
+      - name: Locate Gradle Android project
+        shell: bash
         run: |
+          set -euo pipefail
+          SETTINGS_FILE="$(find . -type f \
+            \( -name settings.gradle -o -name settings.gradle.kts -o -name settings.gradle.dcl \) \
+            -not -path './.git/*' -not -path '*/build/*' -not -path '*/.gradle/*' \
+            -print | awk 'NR == 1 { print; exit }')"
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: No Gradle settings file found (settings.gradle[.kts/.dcl])."
+            echo "The uploaded project must contain a valid Android Gradle project."
+            echo "Top-level files:"; find . -maxdepth 3 -type f | sort | head -200
+            exit 1
+          fi
+          GRADLE_PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
+          if [ "$GRADLE_PROJECT_DIR" = "." ]; then GRADLE_PROJECT_DIR="."; fi
+          if [ ! -f "$GRADLE_PROJECT_DIR/build.gradle" ] && [ ! -f "$GRADLE_PROJECT_DIR/build.gradle.kts" ] && [ ! -f "$GRADLE_PROJECT_DIR/build.gradle.dcl" ]; then
+            echo "ERROR: Gradle settings found at $GRADLE_PROJECT_DIR but no root build.gradle file exists."
+            exit 1
+          fi
+          echo "Gradle project root: $GRADLE_PROJECT_DIR"
+          echo "GRADLE_PROJECT_DIR=$GRADLE_PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Build Debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$GRADLE_PROJECT_DIR"
           if [ -f "./gradlew" ]; then
             chmod +x ./gradlew
             ./gradlew assembleDebug --no-daemon
