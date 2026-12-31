@@ -22,6 +22,48 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Setup Node.js for Capacitor projects
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Sync Capacitor and Cordova Android plugins
+        shell: bash
+        run: |
+          set -euo pipefail
+          CAP_CONFIG="$(find . -type f \
+            \( -name 'capacitor.config.ts' -o -name 'capacitor.config.js' -o -name 'capacitor.config.json' \) \
+            -not -path './.git/*' -not -path '*/node_modules/*' -not -path '*/build/*' \
+            -print | head -n 1)"
+          if [ -z "$CAP_CONFIG" ]; then
+            echo "No Capacitor configuration found; skipping Capacitor sync."
+            exit 0
+          fi
+          CAP_DIR="$(dirname "$CAP_CONFIG")"
+          echo "Capacitor project directory: $CAP_DIR"
+          cd "$CAP_DIR"
+          if [ ! -f package.json ]; then
+            echo "ERROR: Capacitor config found but package.json is missing in $CAP_DIR."
+            exit 1
+          fi
+          if [ -f package-lock.json ]; then
+            npm ci
+          elif [ -f pnpm-lock.yaml ]; then
+            corepack enable
+            pnpm install --frozen-lockfile
+          elif [ -f yarn.lock ]; then
+            corepack enable
+            yarn install --frozen-lockfile
+          else
+            npm install
+          fi
+          npx cap sync android
+          if [ -d android/capacitor-cordova-android-plugins ] && [ -f android/capacitor-cordova-android-plugins/cordova.variables.gradle ]; then
+            echo "Capacitor/Cordova Android plugin Gradle files are ready."
+          else
+            echo "WARNING: Cordova variables file was not generated; continuing to Gradle for a detailed diagnostic."
+          fi
+
       - name: Locate Gradle Android project
         shell: bash
         run: |
